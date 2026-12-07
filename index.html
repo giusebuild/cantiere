@@ -435,7 +435,7 @@ dialog.sheet::backdrop{background:rgba(10,12,10,.45)}
 (() => {
 'use strict';
 /* ===== utils ===== */
-const BUILD = '3 nov 2026 · pagamenti per prodotto';
+const BUILD = '7 dic 2026 · collegamento materiali e costi';
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
 const uid = () => Math.random().toString(36).slice(2, 10);
@@ -500,7 +500,7 @@ function normalize(st) {
   if (!isYM(st.loan.month)) st.loan.month = '';
   st.contracts = (Array.isArray(st.contracts) ? st.contracts : []).map(c => ({
     id: c.id || uid(), name: String(c.name || ''), kind: kindOf(c.kind), net: num(c.net), vat: num(c.vat), notes: String(c.notes || ''),
-    items: (Array.isArray(c.items) ? c.items : []).map(i => ({ id: i.id || uid(), name: String(i.name || ''), amount: r2(Math.max(0, num(i.amount))), category: String(i.category || ''), vendor: String(i.vendor || '') })),
+    items: (Array.isArray(c.items) ? c.items : []).map(i => ({ id: i.id || uid(), name: String(i.name || ''), amount: r2(Math.max(0, num(i.amount))), category: String(i.category || ''), vendor: String(i.vendor || ''), ...(/^[-\w]{1,90}$/.test(i.plannerKey || '') ? {plannerKey:i.plannerKey} : {}) })),
     payments: (Array.isArray(c.payments) ? c.payments : []).map(p => ({
       id: p.id || uid(), note: String(p.note || ''), itemId: typeof p.itemId === 'string' ? p.itemId : null,
       planned: p.planned && typeof p.planned === 'object' ? { amount: num(p.planned.amount), month: isYM(p.planned.month) ? p.planned.month : cur, offset: (p.planned.offset === null || p.planned.offset === undefined || p.planned.offset === '') ? null : Math.max(0, Math.round(num(p.planned.offset))) } : null,
@@ -598,7 +598,7 @@ function anyToState(d) {
   throw new Error('Formato non riconosciuto');
 }
 function sampleState() {
-  const cur = curMonth(); const st = blankState();
+  const cur = curMonth(); const st = blankState(); st.plannerExample = true;
   st.money = { available: 20000, availableAt: nowISO(), monthly: 800, cushion: 2500, endMonth: addMonths(cur, 8) };
   st.site = { startMonth: addMonths(cur, 1), duration: 6 };
   const P = (amount, when, note) => ({ id: uid(), note, planned: typeof when === 'number' ? { amount, month: addMonths(st.site.startMonth, when), offset: when } : { amount, month: when, offset: null }, actual: null });
@@ -1021,6 +1021,7 @@ function renderImposta() {
       <div id="loanBox">${loanResultHTML(L, r, n)}</div>
     </div>
     <div class="card"><div class="card-head"><h2>Dati</h2><span class="muted" style="font-size:12px;font-weight:700">${gh ? esc(gh.repo) : 'solo qui'}</span></div>
+      <div class="actions"><button class="btn" data-act="plannerSummary">Riepilogo costi per il Planner</button><button class="btn" data-act="plannerMaterials">Importa materiali dal Planner</button></div>
       <div class="actions"><button class="btn" data-act="export">Scarica backup</button><button class="btn" data-act="import">Carica backup</button><button class="btn ghost" data-act="sample">${imposta.confirmSample ? 'Confermi? Sostituisco tutto' : 'Esempio'}</button></div>
       <div class="hint" style="margin-top:10px;display:flex;justify-content:space-between;align-items:center"><span>versione ${BUILD}</span><button class="link" data-act="reload">Ricarica</button></div>
       ${gh ? '' : `<details style="margin-top:12px"><summary class="hint" style="cursor:pointer;font-weight:700">Collega GitHub</summary><div style="margin-top:10px">${linkFormHTML('Collega')}</div></details>`}
@@ -1395,6 +1396,8 @@ function onAct(act, el) {
     case 'strip': expandedMonth = v || null; cantView = 'mesi'; contractView = null; showTab('cantiere'); setTimeout(() => $('#view-cantiere .month.open')?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 60); break;
     case 'allinea': openSheet('allinea'); break;
     case 'allineaSave': { const v2 = r2(num($('#allineaAmount').value)); state.money.available = v2; state.money.availableAt = nowISO(); persist(); closeSheet(); render(); toast('Aggiornato'); break; }
+    case 'plannerSummary': { const t=costOverview(state); if(t) downloadOverview(t); else toast('Serve un cantiere con contratti reali.'); break; }
+    case 'plannerMaterials': choosePlannerFile(); break;
     case 'newContract': openSheet('contract', { isNew: true, draft: { id: uid(), name: '', kind: 'impresa', net: 0, vat: 10, items: [], notes: '', payments: [] } }); setTimeout(() => $('#sheetBody [data-f="name"]')?.focus(), 60); break;
     case 'editContract': { const c = state.contracts.find(x => x.id === v); if (!c) return; openSheet('contract', { isNew: false, draft: JSON.parse(JSON.stringify(c)) }); break; }
     case 'setKind': sheet.draft.kind = v; renderSheet(); break;
@@ -1425,6 +1428,7 @@ function onAct(act, el) {
     case 'addPayPct': sheet.draft.payments.push({ id: uid(), note: `${v}%`, planned: { amount: r2(contractTotal(sheet.draft) * num(v) / 100), ...nextPlan(sheet.draft) }, actual: null }); renderSheet(); break;
     case 'addPayRest': { const res = contractStats(sheet.draft).unscheduled; if (res <= 0.5) { toast('Niente da aggiungere'); return; } sheet.draft.payments.push({ id: uid(), note: 'Saldo', planned: { amount: res, ...nextPlan(sheet.draft) }, actual: null }); renderSheet(); break; }
     case 'saveContract': {
+      if(sheet.plannerRevision && sheet.plannerRevision!==state.updatedAt){toast('Il cantiere è cambiato. Riapri il confronto prima di salvare.');break;}
       const d = sheet.draft;
       // New itemized contracts without payments receive an editable plan on first save.
       if (d.items?.length && !d.payments.length && d.items.some(i=>num(i.amount)>0)) prepareItemPayments(d, sheet.paymentMonth || curMonth()); d.name = d.name.trim() || 'Contratto'; d.items = (d.items || []).filter(i => i.name.trim() || i.amount > 0 || d.payments.some(p => p.itemId === i.id)).map(i => ({ ...i, name: i.name.trim() || 'Voce', category: String(i.category || '').trim(), vendor: String(i.vendor || '').trim(), amount: r2(Math.max(0, num(i.amount))) })); d.payments = d.payments.filter(p => p.actual || (p.planned && (p.planned.amount > 0 || p.note)));
@@ -1489,7 +1493,129 @@ function softImposta() {
 }
 let rsz; window.addEventListener('resize', () => { clearTimeout(rsz); rsz = setTimeout(() => { if (tab === 'oggi' && $('#strip')) drawStrip(project(state)); }, 120); });
 
+/* ===== collegamento al planner ===== */
+const plannerChannel = 'ristruttura-cantiere/1';
+const linkParams = new URLSearchParams(location.hash.slice(1));
+function bridgePeer() {
+  const mode = linkParams.get('planner'), nonce = linkParams.get('nonce'), raw = linkParams.get('origin');
+  if (!['totali','materiali'].includes(mode) || !window.opener || !/^[\da-f-]{36}$/i.test(nonce || '')) return null;
+  try { const u = new URL(raw); if (u.origin !== raw || u.protocol !== 'https:' || !u.hostname.endsWith('.chatgpt.site')) return null; return { mode, nonce, origin: u.origin, source: window.opener }; } catch { return null; }
+}
+function costOverview(st) {
+  if (!st || st.plannerExample || !Array.isArray(st.contracts) || !st.contracts.length) return null;
+  const t = totals(st);
+  return { format:'conto-cantiere-totali-1', cost:t.cost, paid:t.paid, remaining:t.remaining, updatedAt:st.updatedAt };
+}
+function downloadOverview(t) {
+  const url=URL.createObjectURL(new Blob([JSON.stringify(t,null,2)],{type:'application/json'}));
+  const a=document.createElement('a'); a.href=url; a.download='conto-cantiere-totali.json'; document.body.append(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(url),30000);
+}
+function announcePlanner(peer,onRequest) {
+  if (!peer) return;
+  const send = (type,fields={}) => peer.source.postMessage({channel:plannerChannel,type,nonce:peer.nonce,...fields},peer.origin);
+  const handler = e => {
+    const m=e.data;
+    if(e.source!==peer.source || e.origin!==peer.origin || m?.channel!==plannerChannel || m.nonce!==peer.nonce || m.type!=='request' || m.mode!==peer.mode)return;
+    window.removeEventListener('message',handler);clearInterval(ticker);onRequest(m,send);
+  };
+  window.addEventListener('message',handler);const ticker=setInterval(()=>send('ready'),800);setTimeout(()=>{clearInterval(ticker);window.removeEventListener('message',handler)},90000);send('ready');
+}
+async function showPlannerOverview(peer) {
+  document.body.innerHTML='<main style="max-width:620px;margin:4rem auto;padding:1rem"><section class="card"><h1>Riepilogo costi</h1><div id="plannerSummary">Leggo i contratti…</div></section></main>';
+  let snapshot=loadLocal(),source='Archivio su questo dispositivo',send=null;
+  if(gh){try{const remote=await ghLoad();if(remote?.state){const st=anyToState(remote.state);if(!snapshot||st.updatedAt>=snapshot.updatedAt){snapshot=st;source='Archivio sincronizzato'}}}catch{source='Ultima copia su questo dispositivo'} }
+  const result=costOverview(snapshot),box=document.getElementById('plannerSummary');
+  if(!result){box.innerHTML='<p>Serve un archivio con contratti reali su questo browser. Puoi esportare il riepilogo da Imposta sul dispositivo che usi per il cantiere.</p><a href="./">Apri Conto Cantiere</a>';return}
+  box.innerHTML=`<p>${esc(source)} · ${esc(new Date(result.updatedAt).toLocaleString('it-IT'))}</p><p>Costo lavori <b>${fmt(result.cost)}</b> · Pagato <b>${fmt(result.paid)}</b> · Da pagare <b>${fmt(result.remaining)}</b></p><p id="plannerRecipient"></p><div class="actions"><button id="sendTotals" class="btn primary" hidden>Conferma e invia i tre totali</button><button id="downloadTotals" class="btn">Scarica riepilogo</button></div>`;
+  document.getElementById('downloadTotals').onclick=()=>downloadOverview(result);
+  announcePlanner(peer,(_,deliver)=>{send=deliver;document.getElementById('plannerRecipient').textContent='Destinazione: '+peer.origin;document.getElementById('sendTotals').hidden=false;});
+  document.getElementById('sendTotals').onclick=e=>{if(!send)return;send('totals',{snapshot:result});e.currentTarget.disabled=true;document.getElementById('plannerRecipient').textContent='Riepilogo inviato. Torna al Planner per salvarlo.';};
+}
+function plannerRows(packet){
+  if(packet?.format!=='ristruttura-materiali-1'||!Array.isArray(packet.items)||packet.items.length>500||!packet.items.length)throw Error('File materiali non riconosciuto.');
+  const keys=new Set();
+  for(const r of packet.items){
+    if(!r||!/^[-\w]{1,90}$/.test(r.key)||keys.has(r.key)||typeof r.name!=='string'||!r.name.trim()||r.name.length>2000||typeof r.category!=='string'||r.category.length>400||typeof r.vendor!=='string'||r.vendor.length>400||!Number.isFinite(r.amount)||r.amount<0||r.amount>1e10)throw Error('Voce del Planner non valida.');
+    keys.add(r.key);
+  }
+  return packet.items;
+}
+function itemForPlanner(st,key){for(const c of st.contracts){const item=c.items?.find(i=>i.plannerKey===key);if(item)return {c,item}}return null;}
+function preparePlannerDraft(st,contractId,rows,choices){
+  const original=st.contracts.find(c=>c.id===contractId);
+  if(contractId && !original)throw Error('Contratto aggiornato. Riapri il confronto.');
+  if(original && !original.items.length && (contractTotal(original)!==0||original.payments.length))throw Error('Suddividi prima il contratto esistente in voci.');
+  const draft=original?structuredClone(original):{id:uid(),name:'Materiali dal Planner',kind:'fornitore',net:0,vat:0,notes:'',payments:[],items:[]};
+  const used=new Set();let changed=0;
+  for(const r of rows){
+    const action=choices.get(r.key);if(!action)continue;
+    const link=itemForPlanner(st,r.key);if(link&&link.c.id!==contractId)throw Error('Una scelta è già collegata a un altro contratto.');
+    let item=action==='new'?null:draft.items.find(i=>i.id===action);
+    if(action!=='new'&&!item)throw Error('Voce del contratto aggiornata. Riapri il confronto.');
+    if(link&&item?.id!==link.item.id)throw Error('Questa scelta ha già una voce collegata.');
+    if(item&&(used.has(item.id)||(item.plannerKey&&item.plannerKey!==r.key)))throw Error('Una voce del contratto può essere collegata a una sola scelta.');
+    if(!item){
+      if(st.contracts.some(c=>c.items?.some(i=>i.name.trim().toLowerCase()===r.name.trim().toLowerCase())))throw Error('Prodotto già presente. Abbinalo alla voce esistente.');
+      item={id:uid()};draft.items.push(item);
+    }
+    used.add(item.id);
+    const booked=draft.payments.some(p=>p.itemId===item.id&&p.actual);
+    const before=JSON.stringify(item);item.plannerKey=r.key;
+    if(!booked)Object.assign(item,{name:r.name,category:r.category,vendor:r.vendor,amount:r2(r.amount)});
+    if(before!==JSON.stringify(item))changed++;
+  }
+  return {draft,changed};
+}
+function plannerImport(rows){
+  if(state.plannerExample){toast('Apri il tuo cantiere per importare i materiali.');return}
+  const dialog=document.createElement('dialog');dialog.className='card';dialog.style.cssText='width:min(92vw,660px);max-height:85vh;overflow:auto;padding:20px;border-radius:16px';
+  dialog.innerHTML='<h2>Abbina i materiali</h2><p>Scegli il contratto e le voci da importare. Salverai la bozza nella scheda contratto. Gli importi già pagati restano registrati.</p><label>Contratto <select id="plannerContract"></select></label><div id="plannerRows"></div><p role="status"></p><div class="actions"><button class="btn primary" id="plannerApply">Prepara bozza</button><button class="btn" id="plannerCancel">Annulla</button></div>';
+  document.body.append(dialog);dialog.addEventListener('close',()=>dialog.remove(),{once:true});
+  const target=dialog.querySelector('#plannerContract'),body=dialog.querySelector('#plannerRows'),status=dialog.querySelector('[role=status]');
+  target.append(new Option('Nuovo contratto materiali',''));
+  for(const c of state.contracts){const opt=new Option(c.name,c.id);if(!c.items.length&&(contractTotal(c)!==0||c.payments.length)){opt.disabled=true;opt.textContent+=' · a corpo'}target.append(opt);}
+  const first=rows.map(r=>itemForPlanner(state,r.key)).find(Boolean)?.c||state.contracts.find(c=>c.name==='Materiali dal Planner'&&c.items.length);
+  target.value=first?.id||'';let choices=new Map(),revision='';
+  function show(){
+    choices=new Map();revision=state.updatedAt;const id=target.value,c=state.contracts.find(c=>c.id===id);body.replaceChildren();status.textContent='';
+    for(const r of rows){
+      const linked=itemForPlanner(state,r.key),wrap=document.createElement('label'),select=document.createElement('select');
+      wrap.style.cssText='display:grid;gap:4px;margin:10px 0';wrap.textContent=r.name+' · '+fmt(r.amount);
+      select.append(new Option('Salta / già compreso',''));select.append(new Option('Aggiungi nuova voce','new'));
+      for(const item of c?.items||[]){if(!item.plannerKey||item.plannerKey===r.key)select.append(new Option('Abbina a '+item.name+' · '+fmt(item.amount),item.id));}
+      if(linked){if(linked.c.id===id){select.value=linked.item.id;choices.set(r.key,linked.item.id)}else{select.options[0].text='Già collegato a '+linked.c.name;select.disabled=true}}
+      select.onchange=()=>choices.set(r.key,select.value);wrap.append(select);body.append(wrap);
+    }
+  }
+  target.onchange=show;dialog.querySelector('#plannerCancel').onclick=()=>dialog.close();
+  dialog.querySelector('#plannerApply').onclick=()=>{try{
+    if(state.updatedAt!==revision){show();throw Error('Il cantiere è stato aggiornato. Ricontrolla gli abbinamenti.')}
+    const {draft,changed}=preparePlannerDraft(state,target.value,rows,choices);
+    if(!changed){status.textContent='Nessuna differenza da applicare. Scegli le nuove voci da aggiungere.';return}
+    dialog.close();openSheet('contract',{isNew:!target.value,draft,plannerRevision:state.updatedAt});
+  }catch(err){status.textContent=err.message}};
+  show();dialog.showModal();
+}
+function choosePlannerFile(){
+  const input=document.createElement('input');input.type='file';input.accept='.json,application/json';
+  input.onchange=async()=>{try{const f=input.files[0];if(!f)return;if(f.size>512000)throw Error('File troppo grande.');plannerImport(plannerRows(JSON.parse(await f.text())))}catch(e){toast(e.message)}};
+  input.click();
+}
+function incomingPlannerMaterials(peer){
+  announcePlanner(peer,(msg,deliver)=>{try{
+    const rows=plannerRows(msg.materials);deliver('received');
+    const show=()=>plannerImport(rows),gate=document.getElementById('gate');
+    if(gate&&!gate.classList.contains('hidden')){
+      const help=document.createElement('p');help.textContent='Entra nel tuo cantiere per abbinare le scelte del Planner.';document.getElementById('gateForm').prepend(help);
+      const observer=new MutationObserver(()=>{if(gate.classList.contains('hidden')){observer.disconnect();show()}});observer.observe(gate,{attributes:true,attributeFilter:['class']});
+    }else show();
+  }catch(e){toast(e.message)}});
+}
+
 /* ===== boot ===== */
+const plannerPeer = bridgePeer();
+if(linkParams.get('planner')==='totali'){void showPlannerOverview(plannerPeer);return}
+
 let mode = null; try { mode = localStorage.getItem(MODE_KEY); } catch { }
 const local = loadLocal();
 state = local || blankState(); render();
@@ -1507,6 +1633,7 @@ let displayedDate = todayISO();
 document.addEventListener('visibilitychange', () => { if (document.visibilityState !== 'visible') return; displayedDate = todayISO(); refreshToday(); checkUpdate(); if (gh && !pendingSave) pullCloud(false); });
 setInterval(() => { const date = todayISO(); if (date !== displayedDate) { displayedDate = date; refreshToday(); } }, 60000);
 if (local) notifyIncomeMigration();
+if(plannerPeer?.mode==='materiali')incomingPlannerMaterials(plannerPeer);
 window.addEventListener('online', () => { if (gh && pendingSave) pushCloud(); });
 })();
 </script>
