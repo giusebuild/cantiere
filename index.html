@@ -401,6 +401,7 @@ dialog.sheet::backdrop{background:rgba(10,12,10,.45)}
 .toast button{border:0;background:none;color:var(--accent-ink);font-weight:800;padding:0}
 @media (prefers-color-scheme: dark){:root:not([data-theme="light"]) .toast button{color:#7fe0b8}}
 @media (min-width:900px){.toast{bottom:28px}}
+.material-row{padding:13px 0;border-bottom:1px solid var(--line)}.material-row:last-child{border-bottom:0}.material-row small,.material-row label{font-size:14px;color:var(--muted)}.material-row label{display:grid;gap:4px}.material-row select{max-width:100%;width:100%;min-height:38px}.material-row .kv{align-items:flex-start;gap:10px}.material-row .kv b{white-space:nowrap}.material-row .hint{margin:5px 0}.material-row strong{overflow-wrap:anywhere}
 </style>
 </head>
 <body>
@@ -435,7 +436,7 @@ dialog.sheet::backdrop{background:rgba(10,12,10,.45)}
 (() => {
 'use strict';
 /* ===== utils ===== */
-const BUILD = '7 dic 2026 · collegamento materiali e costi';
+const BUILD = '7 dic 2026 · set prodotti e confronto forniture';
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
 const uid = () => Math.random().toString(36).slice(2, 10);
@@ -874,8 +875,8 @@ function drawStrip(p) {
 function renderCantiere() {
   const el = $('#view-cantiere');
   if (contractView) { const c = state.contracts.find(x => x.id === contractView); if (c) { el.innerHTML = contractPageHTML(c); return; } contractView = null; }
-  el.innerHTML = `<div class="seg not-present"><button class="${cantView === 'mesi' ? 'on' : ''}" data-act="cantView" data-v="mesi">Mesi</button><button class="${cantView === 'contratti' ? 'on' : ''}" data-act="cantView" data-v="contratti">Contratti</button></div>
-    ${cantView === 'mesi' ? mesiHTML() : contrattiHTML()}`;
+  el.innerHTML = `<div class="seg not-present"><button class="${cantView === 'mesi' ? 'on' : ''}" data-act="cantView" data-v="mesi">Mesi</button><button class="${cantView === 'contratti' ? 'on' : ''}" data-act="cantView" data-v="contratti">Contratti</button><button class="${cantView === 'materiali' ? 'on' : ''}" data-act="cantView" data-v="materiali">Materiali</button></div>
+    ${cantView === 'materiali' ? materialView() : cantView === 'mesi' ? mesiHTML() : contrattiHTML()}`;
 }
 let navMonths = [], navRows = [];
 function mesiHTML() {
@@ -1021,7 +1022,7 @@ function renderImposta() {
       <div id="loanBox">${loanResultHTML(L, r, n)}</div>
     </div>
     <div class="card"><div class="card-head"><h2>Dati</h2><span class="muted" style="font-size:12px;font-weight:700">${gh ? esc(gh.repo) : 'solo qui'}</span></div>
-      <div class="actions"><button class="btn" data-act="plannerSummary">Riepilogo costi per il Planner</button><button class="btn" data-act="plannerMaterials">Importa materiali dal Planner</button></div>
+      <div class="actions"><button class="btn" data-act="plannerSummary">Riepilogo costi per il Planner</button><button class="btn" data-act="plannerMaterials">Materiali di progetto</button></div>
       <div class="actions"><button class="btn" data-act="export">Scarica backup</button><button class="btn" data-act="import">Carica backup</button><button class="btn ghost" data-act="sample">${imposta.confirmSample ? 'Confermi? Sostituisco tutto' : 'Esempio'}</button></div>
       <div class="hint" style="margin-top:10px;display:flex;justify-content:space-between;align-items:center"><span>versione ${BUILD}</span><button class="link" data-act="reload">Ricarica</button></div>
       ${gh ? '' : `<details style="margin-top:12px"><summary class="hint" style="cursor:pointer;font-weight:700">Collega GitHub</summary><div style="margin-top:10px">${linkFormHTML('Collega')}</div></details>`}
@@ -1146,6 +1147,7 @@ async function autoSignIn() {
 async function logout() {
   if (pendingSave) { clearTimeout(saveTimer); await pushCloud(); }
   try { if (navigator.credentials && navigator.credentials.preventSilentAccess) await navigator.credentials.preventSilentAccess(); } catch { }
+  const referenceKey=materialCacheKey();materialMemory.delete(referenceKey);try{localStorage.removeItem(referenceKey)}catch{}
   gh = null; ghSave(); try { localStorage.removeItem(LS_KEY); localStorage.removeItem(LS_OLD); localStorage.removeItem(MODE_KEY); } catch { }
   state = blankState(); imposta.confirmLogout = false; contractView = null; expandedMonth = null; setPresent(false);
   if (!$('#gateForm form')) $('#gateForm').innerHTML += linkFormHTML('Entra') + `<button class="btn ghost" type="button" data-act="localOnly" style="width:100%;margin-top:8px">Solo su questo dispositivo</button>`;
@@ -1397,7 +1399,9 @@ function onAct(act, el) {
     case 'allinea': openSheet('allinea'); break;
     case 'allineaSave': { const v2 = r2(num($('#allineaAmount').value)); state.money.available = v2; state.money.availableAt = nowISO(); persist(); closeSheet(); render(); toast('Aggiornato'); break; }
     case 'plannerSummary': { const t=costOverview(state); if(t) downloadOverview(t); else toast('Serve un cantiere con contratti reali.'); break; }
-    case 'plannerMaterials': choosePlannerFile(); break;
+    case 'plannerMaterials': contractView=null;cantView='materiali';showTab('cantiere');break;
+    case 'materialFile': materialFile();break;
+    case 'materialRefresh': refreshMaterialSet();break;
     case 'newContract': openSheet('contract', { isNew: true, draft: { id: uid(), name: '', kind: 'impresa', net: 0, vat: 10, items: [], notes: '', payments: [] } }); setTimeout(() => $('#sheetBody [data-f="name"]')?.focus(), 60); break;
     case 'editContract': { const c = state.contracts.find(x => x.id === v); if (!c) return; openSheet('contract', { isNew: false, draft: JSON.parse(JSON.stringify(c)) }); break; }
     case 'setKind': sheet.draft.kind = v; renderSheet(); break;
@@ -1498,8 +1502,8 @@ const plannerChannel = 'ristruttura-cantiere/1';
 const linkParams = new URLSearchParams(location.hash.slice(1));
 function bridgePeer() {
   const mode = linkParams.get('planner'), nonce = linkParams.get('nonce'), raw = linkParams.get('origin');
-  if (!['totali','materiali'].includes(mode) || !window.opener || !/^[\da-f-]{36}$/i.test(nonce || '')) return null;
-  try { const u = new URL(raw); if (u.origin !== raw || u.protocol !== 'https:' || !u.hostname.endsWith('.chatgpt.site')) return null; return { mode, nonce, origin: u.origin, source: window.opener }; } catch { return null; }
+  if (!['totali','materiali','set-materiali'].includes(mode) || !window.opener || !/^[\da-f-]{36}$/i.test(nonce || '')) return null;
+  try { const u = new URL(raw); if (u.origin !== raw || u.protocol !== 'https:' || u.origin!=='https://ristruttura-planner-cagliari.gcapp.chatgpt.site') return null; return { mode, nonce, origin: u.origin, source: window.opener }; } catch { return null; }
 }
 function costOverview(st) {
   if (!st || st.plannerExample || !Array.isArray(st.contracts) || !st.contracts.length) return null;
@@ -1531,90 +1535,149 @@ async function showPlannerOverview(peer) {
   announcePlanner(peer,(_,deliver)=>{send=deliver;document.getElementById('plannerRecipient').textContent='Destinazione: '+peer.origin;document.getElementById('sendTotals').hidden=false;});
   document.getElementById('sendTotals').onclick=e=>{if(!send)return;send('totals',{snapshot:result});e.currentTarget.disabled=true;document.getElementById('plannerRecipient').textContent='Riepilogo inviato. Torna al Planner per salvarlo.';};
 }
-function plannerRows(packet){
-  if(packet?.format!=='ristruttura-materiali-1'||!Array.isArray(packet.items)||packet.items.length>500||!packet.items.length)throw Error('File materiali non riconosciuto.');
-  const keys=new Set();
-  for(const r of packet.items){
-    if(!r||!/^[-\w]{1,90}$/.test(r.key)||keys.has(r.key)||typeof r.name!=='string'||!r.name.trim()||r.name.length>2000||typeof r.category!=='string'||r.category.length>400||typeof r.vendor!=='string'||r.vendor.length>400||!Number.isFinite(r.amount)||r.amount<0||r.amount>1e10)throw Error('Voce del Planner non valida.');
-    keys.add(r.key);
-  }
-  return packet.items;
+const materialPlannerOrigin='https://ristruttura-planner-cagliari.gcapp.chatgpt.site';
+const materialChannel='ristruttura-materiali/2', materialFormat='ristruttura-materiali-economici-2', materialProject='via-corsica-3';
+let materialPeer=null, materialNotice='', materialStandalone=false, materialMemory=new Map();
+function materialPacket(input){
+  const fail=()=>{throw Error('File economico non valido per questo progetto.');};
+  const legacy=input?.format==='ristruttura-materiali-1';
+  if(!input||(!legacy&&(input.format!==materialFormat||input.project!==materialProject||input.currency!=='EUR'||typeof input.issuedAt!=='string'||!Number.isFinite(Date.parse(input.issuedAt))||Date.parse(input.issuedAt)>Date.now()+300000)))fail();
+  if(!Array.isArray(input.items)||input.items.length>500)fail();
+  const keys=new Set(),isKey=v=>typeof v==='string'&&/^[-\w]{1,100}$/.test(v);
+  const text=(v,max=500)=>{if(typeof v!=='string'||v.length>max)fail();return v;};
+  const money=v=>{if(v!==null&&(!Number.isFinite(v)||v<0||v>1e11))fail();return v;};
+  const items=input.items.map(r=>{
+    if(!r||!isKey(r.key)||keys.has(r.key)||!text(r.name,2000).trim())fail();keys.add(r.key);
+    const common={key:r.key,name:r.name,category:text(r.category),vendor:text(r.vendor),amount:money(r.amount)};
+    if(legacy){if(r.amount===null)fail();return {...common,productId:'',room:'',quantity:null,unit:'',unitPrice:null,shipping:null,paidReference:null,purchased:false};}
+    if(!isKey(r.productId)||!Number.isFinite(r.quantity)||r.quantity<=0||r.quantity>1e6||typeof r.purchased!=='boolean')fail();
+    const unitPrice=money(r.unitPrice),shipping=money(r.shipping),paidReference=money(r.paidReference);
+    const expected=r.purchased&&paidReference!==null?paidReference:unitPrice===null?null:r2(r.quantity*unitPrice+(shipping??0));
+    if((expected===null)!==(r.amount===null)||(expected!==null&&Math.abs(r.amount-expected)>.011)||(!r.purchased&&paidReference!==null))fail();
+    return {...common,productId:r.productId,room:text(r.room),quantity:r.quantity,unit:text(r.unit),unitPrice,shipping,paidReference,purchased:r.purchased};
+  });
+  return {format:legacy?'ristruttura-materiali-1':materialFormat,project:materialProject,currency:'EUR',issuedAt:legacy?null:input.issuedAt,items};
 }
-function itemForPlanner(st,key){for(const c of st.contracts){const item=c.items?.find(i=>i.plannerKey===key);if(item)return {c,item}}return null;}
-function preparePlannerDraft(st,contractId,rows,choices){
-  const original=st.contracts.find(c=>c.id===contractId);
-  if(contractId && !original)throw Error('Contratto aggiornato. Riapri il confronto.');
-  if(original && !original.items.length && (contractTotal(original)!==0||original.payments.length))throw Error('Suddividi prima il contratto esistente in voci.');
-  const draft=original?structuredClone(original):{id:uid(),name:'Materiali dal Planner',kind:'fornitore',net:0,vat:0,notes:'',payments:[],items:[]};
-  const used=new Set();let changed=0;
-  for(const r of rows){
-    const action=choices.get(r.key);if(!action)continue;
-    const link=itemForPlanner(st,r.key);if(link&&link.c.id!==contractId)throw Error('Una scelta è già collegata a un altro contratto.');
-    let item=action==='new'?null:draft.items.find(i=>i.id===action);
-    if(action!=='new'&&!item)throw Error('Voce del contratto aggiornata. Riapri il confronto.');
-    if(link&&item?.id!==link.item.id)throw Error('Questa scelta ha già una voce collegata.');
-    if(item&&(used.has(item.id)||(item.plannerKey&&item.plannerKey!==r.key)))throw Error('Una voce del contratto può essere collegata a una sola scelta.');
-    if(!item){
-      if(st.contracts.some(c=>c.items?.some(i=>i.name.trim().toLowerCase()===r.name.trim().toLowerCase())))throw Error('Prodotto già presente. Abbinalo alla voce esistente.');
-      item={id:uid()};draft.items.push(item);
-    }
-    used.add(item.id);
-    const booked=draft.payments.some(p=>p.itemId===item.id&&p.actual);
-    const before=JSON.stringify(item);item.plannerKey=r.key;
-    if(!booked)Object.assign(item,{name:r.name,category:r.category,vendor:r.vendor,amount:r2(r.amount)});
-    if(before!==JSON.stringify(item))changed++;
-  }
-  return {draft,changed};
+const materialCacheKey=()=> 'cantiere:set-materiali:2:'+JSON.stringify([gh?.repo||'locale',gh?.path||'',materialProject,state?.plannerExample?'esempio':'progetto']);
+const materialItemKey=r=>JSON.stringify([r.key,r.productId||r.name]);
+function readMaterials(){
+  const key=materialCacheKey();
+  if(materialMemory.has(key))return materialMemory.get(key);
+  try{const raw=localStorage.getItem(key);if(raw){const o=JSON.parse(raw);return {packet:materialPacket(o.packet),links:o.links&&typeof o.links==='object'?o.links:{}};}}
+  catch{}
+  return {packet:null,links:{}};
 }
-function plannerImport(rows){
-  if(state.plannerExample){toast('Apri il tuo cantiere per importare i materiali.');return}
-  const dialog=document.createElement('dialog');dialog.className='card';dialog.style.cssText='width:min(92vw,660px);max-height:85vh;overflow:auto;padding:20px;border-radius:16px';
-  dialog.innerHTML='<h2>Abbina i materiali</h2><p>Scegli il contratto e le voci da importare. Salverai la bozza nella scheda contratto. Gli importi già pagati restano registrati.</p><label>Contratto <select id="plannerContract"></select></label><div id="plannerRows"></div><p role="status"></p><div class="actions"><button class="btn primary" id="plannerApply">Prepara bozza</button><button class="btn" id="plannerCancel">Annulla</button></div>';
-  document.body.append(dialog);dialog.addEventListener('close',()=>dialog.remove(),{once:true});
-  const target=dialog.querySelector('#plannerContract'),body=dialog.querySelector('#plannerRows'),status=dialog.querySelector('[role=status]');
-  target.append(new Option('Nuovo contratto materiali',''));
-  for(const c of state.contracts){const opt=new Option(c.name,c.id);if(!c.items.length&&(contractTotal(c)!==0||c.payments.length)){opt.disabled=true;opt.textContent+=' · a corpo'}target.append(opt);}
-  const first=rows.map(r=>itemForPlanner(state,r.key)).find(Boolean)?.c||state.contracts.find(c=>c.name==='Materiali dal Planner'&&c.items.length);
-  target.value=first?.id||'';let choices=new Map(),revision='';
-  function show(){
-    choices=new Map();revision=state.updatedAt;const id=target.value,c=state.contracts.find(c=>c.id===id);body.replaceChildren();status.textContent='';
-    for(const r of rows){
-      const linked=itemForPlanner(state,r.key),wrap=document.createElement('label'),select=document.createElement('select');
-      wrap.style.cssText='display:grid;gap:4px;margin:10px 0';wrap.textContent=r.name+' · '+fmt(r.amount);
-      select.append(new Option('Salta / già compreso',''));select.append(new Option('Aggiungi nuova voce','new'));
-      for(const item of c?.items||[]){if(!item.plannerKey||item.plannerKey===r.key)select.append(new Option('Abbina a '+item.name+' · '+fmt(item.amount),item.id));}
-      if(linked){if(linked.c.id===id){select.value=linked.item.id;choices.set(r.key,linked.item.id)}else{select.options[0].text='Già collegato a '+linked.c.name;select.disabled=true}}
-      select.onchange=()=>choices.set(r.key,select.value);wrap.append(select);body.append(wrap);
-    }
-  }
-  target.onchange=show;dialog.querySelector('#plannerCancel').onclick=()=>dialog.close();
-  dialog.querySelector('#plannerApply').onclick=()=>{try{
-    if(state.updatedAt!==revision){show();throw Error('Il cantiere è stato aggiornato. Ricontrolla gli abbinamenti.')}
-    const {draft,changed}=preparePlannerDraft(state,target.value,rows,choices);
-    if(!changed){status.textContent='Nessuna differenza da applicare. Scegli le nuove voci da aggiungere.';return}
-    dialog.close();openSheet('contract',{isNew:!target.value,draft,plannerRevision:state.updatedAt});
-  }catch(err){status.textContent=err.message}};
-  show();dialog.showModal();
+function nextMaterials(current,packet){
+  if(current.packet?.issuedAt&&(!packet.issuedAt||Date.parse(packet.issuedAt)<Date.parse(current.packet.issuedAt)))throw Error('È già presente un set più recente. Aggiorna dal Planner.');
+  const links={};
+  for(const r of packet.items){const k=materialItemKey(r);if(Object.hasOwn(current.links,k))links[k]=current.links[k];}
+  return {packet,links};
 }
-function choosePlannerFile(){
+function keepMaterials(entry){
+  const key=materialCacheKey();
+  try{localStorage.setItem(key,JSON.stringify(entry));materialMemory.delete(key);return true;}
+  catch{materialMemory.set(key,entry);return false;}
+}
+function receiveMaterials(input){
+  const snapshot=materialPacket(input),next=nextMaterials(readMaterials(),snapshot);
+  const saved=keepMaterials(next);
+  materialNotice=saved?'Elenco materiali aggiornato.':'Elenco aperto per questa sessione. La memoria del browser non è disponibile.';
+  drawMaterials();
+}
+function supplierTargets(st){
+  const entries=[];
+  for(const c of st?.contracts||[]){
+    if(c.kind!=='fornitore'||st.plannerExample)continue;
+    if(c.items?.length){for(const i of c.items)entries.push({key:JSON.stringify([c.id,i.id]),name:c.name+' · '+i.name,amount:i.amount,plannerKey:i.plannerKey,itemName:i.name});}
+    else entries.push({key:JSON.stringify([c.id,null]),name:c.name+' · fornitura a corpo',amount:contractTotal(c)});
+  }
+  return entries;
+}
+function materialGroup(entry,st){
+  const targets=supplierTargets(st),known=new Map(targets.map(t=>[t.key,t])),groups=new Map(),linked=new Map();
+  for(const r of entry.packet?.items||[]){
+    const k=materialItemKey(r),has=Object.hasOwn(entry.links,k);
+    const before=has?known.get(entry.links[k]):targets.find(t=>t.plannerKey===r.key&&t.itemName===r.name);
+    if(!before)continue;
+    linked.set(k,before.key);
+    if(!groups.has(before.key))groups.set(before.key,{target:before,amount:0,unknown:false,count:0});
+    const g=groups.get(before.key);g.count++;if(r.amount===null)g.unknown=true;else g.amount=r2(g.amount+r.amount);
+  }
+  return {targets,groups,linked};
+}
+const materialMoney=new Intl.NumberFormat("it-IT",{style:"currency",currency:"EUR"});
+function materialView(){
+  const entry=readMaterials(),p=entry.packet,rows=p?.items||[],info=materialGroup(entry,state);
+  const head='<div class="card"><div class="card-head"><h2>Materiali di progetto</h2></div><p class="hint">Prezzi e quantità dal set scelto nel Planner. I collegamenti ai fornitori servono al confronto e hanno effetto solo su questo elenco.</p><div class="actions"><button class="btn primary" data-act="materialRefresh">Aggiorna dal Planner</button><button class="btn" data-act="materialFile">Carica file economico</button></div><p class="hint" role="status">'+esc(materialNotice)+'</p></div>';
+  if(!p)return head+'<div class="card"><p>Apri il set dal Planner oppure carica il suo file economico.</p></div>';
+  const available=rows.filter(r=>r.amount!==null),sum=r2(available.reduce((n,r)=>n+r.amount,0));
+  const stamp=p.issuedAt?'Aggiornamento del '+new Date(p.issuedAt).toLocaleString('it-IT'):'Formato precedente · data di origine sconosciuta';
+  const summary='<div class="card"><div class="card-head"><h2>Stima materiali</h2><b>'+materialMoney.format(sum)+'</b></div><p class="hint">'+rows.length+' prodotti · '+(rows.length-available.length)+' con prezzo da completare · '+esc(stamp)+'</p></div>';
+  const groups=Array.from(info.groups.values()).map(g=>'<div class="kv"><span>'+esc(g.target.name)+'<br><small>'+g.count+' prodotti · Set '+materialMoney.format(g.amount)+(g.unknown?' + prezzi mancanti':'')+'</small></span><b>Conto '+materialMoney.format(g.target.amount)+(g.unknown?'':'<br><small>Conto meno set '+materialMoney.format(r2(g.target.amount-g.amount))+'</small>')+'</b></div>').join('');
+  const body=rows.map(r=>{
+    const k=materialItemKey(r),link=info.linked.get(k);
+    const options=info.targets.map(t=>'<option value="'+esc(t.key)+'"'+(t.key===link?' selected':'')+'>'+esc(t.name)+' · '+materialMoney.format(t.amount)+'</option>').join('');
+    const detail=r.quantity==null?'':r.quantity+' '+r.unit+(r.unitPrice===null?'':' × '+materialMoney.format(r.unitPrice))+(r.shipping===null?'':' · Trasporto '+materialMoney.format(r.shipping))+(r.purchased&&r.paidReference!=null?' · Importo d’acquisto':'');
+    return '<div class="material-row"><small>'+esc([r.room,r.category,r.vendor].filter(Boolean).join(' · '))+'</small><div class="kv"><strong>'+esc(r.name)+'</strong><b>'+(r.amount===null?'Prezzo da completare':materialMoney.format(r.amount))+'</b></div><p class="hint">'+esc(detail)+'</p>'+
+      (options?'<label>Voce fornitore <select data-material-identity="'+esc(k)+'"><option value="">Da collegare</option>'+options+'</select></label>':'')+'</div>';
+  }).join('');
+  return head+summary+(groups?'<div class="card"><h2>Confronto con le forniture</h2>'+groups+'</div>':'')+'<div class="card">'+(body||'Il set è vuoto.')+'</div>';
+}
+function drawMaterials(){
+  if(materialStandalone){const content=document.getElementById('materialOnly');if(content)content.innerHTML=materialView();}
+  else if(tab==='cantiere'&&cantView==='materiali'&&!contractView)renderCantiere();
+}
+document.addEventListener('change',e=>{
+  const el=e.target;if(!el.hasAttribute?.('data-material-identity'))return;
+  const entry=readMaterials(),key=el.dataset.materialIdentity;
+  if(!entry.packet?.items.some(r=>materialItemKey(r)===key))return;
+  if(el.value&&!supplierTargets(state).some(t=>t.key===el.value))return;
+  const saved=keepMaterials({...entry,links:{...entry.links,[key]:el.value}});
+  materialNotice=saved?'Collegamento di confronto salvato su questo dispositivo.':'Collegamento disponibile in questa sessione.';drawMaterials();
+});
+function materialFile(){
   const input=document.createElement('input');input.type='file';input.accept='.json,application/json';
-  input.onchange=async()=>{try{const f=input.files[0];if(!f)return;if(f.size>512000)throw Error('File troppo grande.');plannerImport(plannerRows(JSON.parse(await f.text())))}catch(e){toast(e.message)}};
-  input.click();
+  input.onchange=async()=>{try{const f=input.files[0];if(!f)return;if(f.size>1500000)throw Error('File troppo grande.');receiveMaterials(JSON.parse(await f.text()));}
+    catch(e){materialNotice=e.message;drawMaterials();}};input.click();
 }
-function incomingPlannerMaterials(peer){
-  announcePlanner(peer,(msg,deliver)=>{try{
-    const rows=plannerRows(msg.materials);deliver('received');
-    const show=()=>plannerImport(rows),gate=document.getElementById('gate');
-    if(gate&&!gate.classList.contains('hidden')){
-      const help=document.createElement('p');help.textContent='Entra nel tuo cantiere per abbinare le scelte del Planner.';document.getElementById('gateForm').prepend(help);
-      const observer=new MutationObserver(()=>{if(gate.classList.contains('hidden')){observer.disconnect();show()}});observer.observe(gate,{attributes:true,attributeFilter:['class']});
-    }else show();
-  }catch(e){toast(e.message)}});
+function listenMaterials(win,nonce,mode){
+  materialPeer?.stop();
+  const send=(type,more={})=>win.postMessage({channel:materialChannel,type,nonce,...more},materialPlannerOrigin);
+  const listen=e=>{
+    const m=e.data;if(e.origin!==materialPlannerOrigin||e.source!==win||m?.nonce!==nonce||m.channel!==materialChannel)return;
+    if(m.type==='ready'&&mode==='pull'){send('read');return;}
+    if(m.type==='set'){
+      try{receiveMaterials(m.packet);send('received');}catch(err){materialNotice=err.message;drawMaterials();send('error');}
+      stop();
+    }
+  };
+  const tick=setInterval(()=>{if(win.closed){materialNotice='Finestra chiusa. Puoi riprovare o usare il file economico.';drawMaterials();stop();}else if(mode==='push')send('ready');},1000);
+  const timer=setTimeout(()=>{stop();materialNotice='Collegamento scaduto. Riapri il Planner oppure carica il file economico.';drawMaterials();},180000);
+  function stop(){clearTimeout(timer);clearInterval(tick);window.removeEventListener('message',listen);materialPeer=null;}
+  materialPeer={stop};window.addEventListener('message',listen);if(mode==='push')send('ready');
 }
+function refreshMaterialSet(){
+  const nonce=crypto.randomUUID(),win=window.open(materialPlannerOrigin+'/set-materiali#ricevi-conto='+nonce,'set_'+nonce,'popup,width=850,height=850');
+  if(!win){materialNotice='Il browser ha bloccato la finestra. Usa Carica file economico.';drawMaterials();return;}
+  materialNotice='Apri il Planner e scegli Invia prezzi e quantità.';drawMaterials();listenMaterials(win,nonce,'pull');
+}
+async function standaloneMaterials(peer){
+  materialStandalone=true;
+  // This path only reads the financial archive. It never starts the accounting boot or its write queue.
+  state=blankState();
+  try{const local=JSON.parse(localStorage.getItem(LS_KEY)||'null');if(local&&Array.isArray(local.contracts))state=anyToState(local);}catch{}
+  document.body.innerHTML='<main style="max-width:860px;margin:2rem auto;padding:1rem"><p><a href="./#materiali">Apri Conto Cantiere</a></p><div id="materialOnly"></div></main>';
+  drawMaterials();
+  if(peer?.mode==='set-materiali')listenMaterials(peer.source,peer.nonce,'push');
+  if(peer?.mode==='materiali')announcePlanner(peer,(m,send)=>{try{receiveMaterials(m.materials);send('received')}catch(e){materialNotice=e.message;drawMaterials()}});
+  if(gh){try{const remote=await ghLoad();if(remote?.state&&(!state.contracts.length||remote.state.updatedAt>=state.updatedAt)){state=anyToState(remote.state);drawMaterials();}}catch{}}
+}
+window.addEventListener('storage',e=>{if(e.key===materialCacheKey()){materialMemory.delete(e.key);drawMaterials();}});
 
 /* ===== boot ===== */
 const plannerPeer = bridgePeer();
 if(linkParams.get('planner')==='totali'){void showPlannerOverview(plannerPeer);return}
+if(['materiali','set-materiali'].includes(linkParams.get('planner'))){void standaloneMaterials(plannerPeer);return}
 
 let mode = null; try { mode = localStorage.getItem(MODE_KEY); } catch { }
 const local = loadLocal();
@@ -1633,7 +1696,7 @@ let displayedDate = todayISO();
 document.addEventListener('visibilitychange', () => { if (document.visibilityState !== 'visible') return; displayedDate = todayISO(); refreshToday(); checkUpdate(); if (gh && !pendingSave) pullCloud(false); });
 setInterval(() => { const date = todayISO(); if (date !== displayedDate) { displayedDate = date; refreshToday(); } }, 60000);
 if (local) notifyIncomeMigration();
-if(plannerPeer?.mode==='materiali')incomingPlannerMaterials(plannerPeer);
+if(location.hash==='#materiali'){cantView='materiali';contractView=null;showTab('cantiere');}
 window.addEventListener('online', () => { if (gh && pendingSave) pushCloud(); });
 })();
 </script>
