@@ -435,7 +435,7 @@ dialog.sheet::backdrop{background:rgba(10,12,10,.45)}
 (() => {
 'use strict';
 /* ===== utils ===== */
-const BUILD = '7 dic 2026 · collegamento materiali e costi';
+const BUILD = '8 dic 2026 · API materiali';
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
 const uid = () => Math.random().toString(36).slice(2, 10);
@@ -1021,7 +1021,7 @@ function renderImposta() {
       <div id="loanBox">${loanResultHTML(L, r, n)}</div>
     </div>
     <div class="card"><div class="card-head"><h2>Dati</h2><span class="muted" style="font-size:12px;font-weight:700">${gh ? esc(gh.repo) : 'solo qui'}</span></div>
-      <div class="actions"><button class="btn" data-act="plannerSummary">Riepilogo costi per il Planner</button><button class="btn" data-act="plannerMaterials">Importa materiali dal Planner</button></div>
+      <div class="actions"><button class="btn primary" data-act="contoLink">Materiali collegati</button><button class="btn" data-act="plannerSummary">Riepilogo costi per il Planner</button><button class="btn" data-act="plannerMaterials">Importa materiali dal Planner</button></div>
       <div class="actions"><button class="btn" data-act="export">Scarica backup</button><button class="btn" data-act="import">Carica backup</button><button class="btn ghost" data-act="sample">${imposta.confirmSample ? 'Confermi? Sostituisco tutto' : 'Esempio'}</button></div>
       <div class="hint" style="margin-top:10px;display:flex;justify-content:space-between;align-items:center"><span>versione ${BUILD}</span><button class="link" data-act="reload">Ricarica</button></div>
       ${gh ? '' : `<details style="margin-top:12px"><summary class="hint" style="cursor:pointer;font-weight:700">Collega GitHub</summary><div style="margin-top:10px">${linkFormHTML('Collega')}</div></details>`}
@@ -1068,11 +1068,11 @@ function loadLocal() {
 function saveLocal() { try { localStorage.setItem(LS_KEY, JSON.stringify(state)); } catch { } }
 function persist() {
   state.updatedAt = nowISO(); saveLocal();
-  if (gh) { setStatus('saving'); pendingSave = true; clearTimeout(saveTimer); saveTimer = setTimeout(pushCloud, 1500); } else setStatus('local');
+  if (gh) { setStatus('saving'); pendingSave = true; clearTimeout(saveTimer); saveTimer = setTimeout(pushCloud, 1500); } else { setStatus('local'); queueContoLink(); }
 }
 async function pushCloud() {
   if (!gh) return;
-  try { await ghPut(state); lastPulled = state.updatedAt; pendingSave = false; setStatus('saved'); return; }
+  try { await ghPut(state); lastPulled = state.updatedAt; pendingSave = false; setStatus('saved'); queueContoLink(); return; }
   catch (e) {
     if (e.conflict) {
       try {
@@ -1082,7 +1082,7 @@ async function pushCloud() {
           state = rs; lastPulled = rs.updatedAt; saveLocal(); render(); pendingSave = false; setStatus('saved');
           toast('C\'era una versione più nuova dall\'altro dispositivo: ho preso quella. Rifai l\'ultima modifica.'); return;
         }
-        await ghPut(state); lastPulled = state.updatedAt; pendingSave = false; setStatus('saved'); return;
+        await ghPut(state); lastPulled = state.updatedAt; pendingSave = false; setStatus('saved'); queueContoLink(); return;
       } catch (e2) { e = e2; }
     }
     setStatus('offline'); if (e.auth) toast(e.message);
@@ -1277,7 +1277,7 @@ function renderSheet() {
   if (t === 'plus') {
     const d = sheet.d; const pend = d.contractId ? pendingPayments(state).filter(x => x.c.id === d.contractId) : [];
     b.innerHTML = `${head('Segna')}
-      <div class="seg"><button class="${d.kind === 'out' ? 'on' : ''}" data-act="plusKind" data-v="out">Ho pagato</button><button class="${d.kind === 'in' ? 'on' : ''}" data-act="plusKind" data-v="in">Ho incassato</button></div>
+      ${d.fromMaterial ? '' : `<div class="seg"><button class="${d.kind === 'out' ? 'on' : ''}" data-act="plusKind" data-v="out">Ho pagato</button><button class="${d.kind === 'in' ? 'on' : ''}" data-act="plusKind" data-v="in">Ho incassato</button></div>`}
       <div class="amount-in"><input type="number" inputmode="decimal" step="any" id="plusAmount" value="${d.amount || ''}" placeholder="0"><span>€</span></div>
       ${d.kind === 'out' ? `<div class="k" style="margin-bottom:6px">Per cosa</div><div class="chips">${state.contracts.map(c => `<button type="button" class="${d.contractId === c.id ? 'on' : ''}" data-act="plusContract" data-v="${c.id}">${dot(c.kind)}${esc(c.name)}</button>`).join('')}<button type="button" class="${d.contractId === 'altro' ? 'on' : ''}" data-act="plusContract" data-v="altro">Altro</button></div>
         ${pend.length ? `<div class="k" style="margin:12px 0 6px">Era previsto?</div><div class="chips">${pend.map(x => `<button type="button" class="${d.paymentId === x.p.id ? 'on' : ''}" data-act="plusPayment" data-v="${x.p.id}">${esc(x.p.note || 'pagamento')} · ${fmt(x.amount)}</button>`).join('')}<button type="button" class="${d.paymentId === null && d.contractId ? 'on' : ''}" data-act="plusPayment" data-v="">No, in più</button></div>` : ''}`
@@ -1287,7 +1287,7 @@ function renderSheet() {
       ${d.when === 'other' ? `<div class="field" style="margin-top:8px"><input type="date" id="plusDate" value="${d.date}"></div>` : ''}
       <div class="field" style="margin-top:12px"><label>Nota</label><input id="plusNote" value="${esc(d.note)}"></div>
       <div class="err" id="plusErr"></div>
-      <div class="sheet-actions"><button class="btn primary" data-act="plusSave">Salva</button></div>`;
+      <div class="sheet-actions"><button class="btn primary" data-act="plusSave">${d.fromMaterial ? 'Registra spesa' : 'Salva'}</button></div>`;
     setTimeout(() => { const a = $('#plusAmount'); if (a && !d.amount) a.focus(); }, 60);
   } else if (t === 'segna') {
     const { c, p } = sheet; const pl = p.planned;
@@ -1371,6 +1371,14 @@ function onAct(act, el) {
         if (d.savingMonth) { closeSheet(); confirmSaving(d.savingMonth, amount, date, d.label.trim()); return; }
         state.extras.push({ id: uid(), label: d.label.trim() || 'Entrata', amount, date, at: nowISO(), savingMonth: null }); persist(); closeSheet(); render(); toast(`Incassato · ${fmt(amount)}`); return;
       }
+      if (d.fromMaterial) {
+        const match = contoMaterialTargets(state).some(target => target.c.id===d.contractId && target.item.id===d.itemId);
+        const payment = d.paymentId && findPayment(d.paymentId);
+        if (!match || d.paymentId && (!payment || payment.p.actual || payment.p.itemId!==d.itemId || payment.c.id!==d.contractId)) {
+          $('#plusErr').textContent = 'Scegli una voce materiale con un pagamento ancora da registrare, oppure registra una spesa aggiuntiva.'; return;
+        }
+        if (date > todayISO()) { $('#plusErr').textContent = 'Scegli la data del pagamento già avvenuto.'; return; }
+      }
       if (d.paymentId) { const f = findPayment(d.paymentId); if (f) { closeSheet(); markPaid(d.paymentId, amount, date, d.note.trim() || f.p.note); return; } }
       let c = state.contracts.find(x => x.id === d.contractId);
       if (!c) { c = state.contracts.find(x => x.kind === 'altro' && x.name === 'Altro'); if (!c) { c = { id: uid(), name: 'Altro', kind: 'altro', net: 0, vat: 0, notes: 'Spese del cantiere non previste', payments: [] }; state.contracts.push(c); } }
@@ -1397,6 +1405,7 @@ function onAct(act, el) {
     case 'allinea': openSheet('allinea'); break;
     case 'allineaSave': { const v2 = r2(num($('#allineaAmount').value)); state.money.available = v2; state.money.availableAt = nowISO(); persist(); closeSheet(); render(); toast('Aggiornato'); break; }
     case 'plannerSummary': { const t=costOverview(state); if(t) downloadOverview(t); else toast('Serve un cantiere con contratti reali.'); break; }
+    case 'contoLink': openContoLink(); break;
     case 'plannerMaterials': choosePlannerFile(); break;
     case 'newContract': openSheet('contract', { isNew: true, draft: { id: uid(), name: '', kind: 'impresa', net: 0, vat: 10, items: [], notes: '', payments: [] } }); setTimeout(() => $('#sheetBody [data-f="name"]')?.focus(), 60); break;
     case 'editContract': { const c = state.contracts.find(x => x.id === v); if (!c) return; openSheet('contract', { isNew: false, draft: JSON.parse(JSON.stringify(c)) }); break; }
@@ -1612,6 +1621,146 @@ function incomingPlannerMaterials(peer){
   }catch(e){toast(e.message)}});
 }
 
+/* ===== Scambio autorizzato con Materiali ===== */
+const contoMaterialsUrl = 'https://materiali-progetto-cagliari.gcapp.chatgpt.site/';
+const contoApiUrl = 'https://corsica-materiali-api.vercel.app/api/conto';
+const contoDeviceFormat = /^[A-Za-z0-9_-]{43}$/;
+const euroEstimate = new Intl.NumberFormat('it-IT', {style:'currency',currency:'EUR'});
+let contoLinkPending = false, contoLinkTimer, contoProfile = '', contoEstimate = [], contoStatus = '', contoDialog = null;
+
+function contoLinkStorage() {
+  return 'cantiere:integrazione-materiali:1:' + JSON.stringify(gh ? [gh.repo, gh.path] : ['locale']);
+}
+function readContoLink(key = contoLinkStorage()) {
+  try { const data = JSON.parse(localStorage.getItem(key) || 'null');
+    if (data && contoDeviceFormat.test(data.token) && data.matches && typeof data.matches === 'object') return data;
+  } catch { }
+  return null;
+}
+function saveContoLink(data, key = contoLinkStorage()) {
+  localStorage.setItem(key, JSON.stringify(data));
+}
+
+function contoMaterialTargets(ledger) {
+  if (!ledger || ledger.plannerExample) return [];
+  return ledger.contracts.filter(c => c.kind === 'fornitore' || c.kind === 'altro').flatMap(c =>
+    (c.items || []).map(item => ({id: c.id + ':' + item.id, c, item})));
+}
+function contoMaterialProjection(ledger, matches, knownMaterials) {
+  const targets = new Map(contoMaterialTargets(ledger).map(target => [target.id,target]));
+  const groups = new Map(), cents = value => Math.round(Math.max(0,Number(value) || 0) * 100);
+  for (const [material,targetId] of Object.entries(matches)) {
+    const target = targets.get(targetId);
+    if (!knownMaterials.has(material) || !target) continue;
+    if (!groups.has(targetId)) {
+      const stats = itemStats(target.c,target.item);
+      groups.set(targetId,{id:targetId,label:target.item.name.slice(0,220),materialIds:[],plannedCents:cents(stats.total),paidCents:cents(stats.paid)});
+    }
+    groups.get(targetId).materialIds.push(material);
+  }
+  return {sourceUpdatedAt:ledger.updatedAt,rows:[...groups.values()]};
+}
+function contoApiPacket(reply) {
+  if (reply?.version !== 1 || reply.estimates?.format !== 'ristruttura-materiali-economici-2' ||
+    reply.estimates?.project !== 'via-corsica-3' || !Array.isArray(reply.estimates.items)) throw Error('Stime non disponibili.');
+  return reply.estimates.items.filter(item => item && /^[-\w]{1,100}$/.test(item.productId) &&
+    typeof item.name === 'string' && typeof item.room === 'string' && (item.amount === null || Number.isFinite(item.amount)));
+}
+async function contoApi(payload, token) {
+  const response = await fetch(contoApiUrl, {method:'POST',credentials:'omit',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(11000),
+    headers:{'Content-Type':'application/json',...(token ? {Authorization:'Bearer '+token} : {})},body:JSON.stringify({version:1,...payload})});
+  const reply = await response.json();
+  if (!response.ok) { const error = Error(reply.error || 'Collegamento non disponibile.'); error.code = response.status; throw error; }
+  return reply;
+}
+async function refreshContoLink(publish = true) {
+  const key = contoLinkStorage(), connection = readContoLink(key);
+  if (contoProfile !== key) { contoProfile = key; contoEstimate = []; contoStatus = ''; }
+  if (contoLinkPending || !connection || !state || state.plannerExample || !navigator.onLine || document.hidden) return;
+  contoLinkPending = true;
+  try {
+    const known = new Set(contoEstimate.map(r=>r.productId));
+    // Let Conto Cantiere finish its ordinary archive save before sharing a payment status.
+    const status = publish && known.size && (!gh || !pendingSave) ? contoMaterialProjection(state,connection.matches,known) : undefined;
+    const reply = await contoApi({op:'sync',...(status ? {status} : {})},connection.token);
+    if (key !== contoLinkStorage() || connection.token !== readContoLink(key)?.token) return;
+    contoEstimate = contoApiPacket(reply);
+    contoStatus = 'Aggiornato';
+  } catch (error) {
+    if (key !== contoLinkStorage()) return;
+    contoStatus = error.code === 401 ? 'Collegamento scaduto. Riattivalo da Materiali.' : 'Aggiornamento in attesa. Riproviamo appena possibile.';
+  } finally { contoLinkPending = false; if (contoDialog?.open) renderContoLink(); }
+}
+function queueContoLink() {
+  if (!readContoLink()) return;
+  clearTimeout(contoLinkTimer);
+  contoLinkTimer = setTimeout(()=>void refreshContoLink(),350);
+}
+function renderContoLink() {
+  if (!contoDialog?.open) return;
+  const linked = readContoLink(), targets = contoMaterialTargets(state);
+  const currency = n => Number.isFinite(n) ? euroEstimate.format(n) : 'Stima da completare';
+  contoDialog.innerHTML = `<section class="card"><div class="card-head"><h2>Materiali collegati</h2><button class="btn sm" type="button" data-material-close>Chiudi</button></div><p role="status" class="hint">${esc(contoStatus || (linked ? 'Carico le stime…' : 'Attiva il collegamento da Materiali.'))}</p>
+    ${linked ? '<p class="hint">Abbina una stima a una voce di spesa. In Materiali compaiono solo gli importi previsti e pagati delle voci che abbini.</p>' : ''}
+    ${linked ? contoEstimate.map(row=>{
+      const target = targets.find(t=>t.id===linked.matches[row.productId]);
+      return `<div class="kv" style="display:block;padding:12px 0"><small>${esc(row.room)}</small><div class="card-head"><strong>${esc(row.name)}</strong><span>${esc(currency(row.amount))}</span></div>
+        <label class="field">Voce di spesa<select data-material-id="${esc(row.productId)}"><option value="">Da abbinare</option>${targets.map(t=>`<option value="${esc(t.id)}" ${t.id===target?.id?'selected':''}>${esc(t.c.name+' · '+t.item.name)}</option>`).join('')}</select></label>
+        ${target?`<button class="btn sm" type="button" data-material-pay="${esc(row.productId)}">Registra spesa</button>`:''}</div>`;
+    }).join('') : ''}<div class="actions"><a class="btn" href="${contoMaterialsUrl}" target="_blank" rel="noreferrer">Apri Materiali</a>${linked ? '<button class="btn" type="button" data-material-refresh>Aggiorna</button>' : ''}</div></section>`;
+}
+function openContoLink() {
+  if (contoDialog?.open) return;
+  const dialog = document.createElement('dialog'); contoDialog = dialog;
+  dialog.setAttribute('aria-label','Materiali collegati');
+  Object.assign(dialog.style,{width:'min(92vw,650px)',maxHeight:'85dvh',overflow:'auto',border:0,borderRadius:'16px',padding:0});
+  dialog.addEventListener('close',()=>{dialog.remove();if(contoDialog===dialog)contoDialog=null},{once:true});
+  dialog.addEventListener('change',event=>{
+    const id = event.target.dataset?.materialId, linked = readContoLink();
+    if (!linked || !contoEstimate.some(item=>item.productId===id)) return;
+    const next = event.target.value, matched = contoMaterialTargets(state).some(t=>t.id===next);
+    if (matched) linked.matches[id]=next; else delete linked.matches[id];
+    try { saveContoLink(linked); renderContoLink(); queueContoLink(); }
+    catch { contoStatus='Il browser non ha salvato l’abbinamento.'; renderContoLink(); }
+  });
+  dialog.addEventListener('click',event=>{
+    if (event.target.closest('[data-material-close]')) { dialog.close(); return; }
+    if (event.target.closest('[data-material-refresh]')) { void refreshContoLink(); return; }
+    const picked = event.target.closest('[data-material-pay]')?.dataset.materialPay;
+    const target = contoMaterialTargets(state).find(t=>t.id===readContoLink()?.matches[picked]);
+    if (!target || !picked) return;
+    dialog.close();
+    openSheet('plus', { d: { kind:'out',amount:0,contractId:target.c.id,itemId:target.item.id,paymentId:null,savingMonth:null,label:'',when:'today',date:todayISO(),note:'',fromMaterial:true } });
+  });
+  document.body.append(dialog); dialog.showModal(); renderContoLink(); void refreshContoLink();
+}
+function startContoLink() {
+  const fragment = new URLSearchParams(location.hash.slice(1)), code = fragment.get('collega');
+  if (contoDeviceFormat.test(code)) {
+    fragment.delete('collega'); history.replaceState(null,'',location.pathname+location.search+(fragment.size?'#'+fragment:''));
+    const dialog = document.createElement('dialog'); dialog.setAttribute('aria-label','Collega Materiali');
+    dialog.style.cssText='max-width:min(90vw,540px);border:0;border-radius:16px;padding:0';
+    dialog.innerHTML='<section class="card"><h2>Collega Materiali</h2><p>Ricevi le stime. Quando abbini un materiale a una voce, Materiali vede il previsto e il pagato di quella voce.</p><p role="status"></p><div class="actions"><button class="btn primary" data-connect>Collega</button><button class="btn" data-cancel>Annulla</button></div></section>';
+    dialog.addEventListener('close',()=>dialog.remove(),{once:true});
+    dialog.querySelector('[data-cancel]').onclick=()=>dialog.close();
+    dialog.querySelector('[data-connect]').onclick=async event=>{
+      const button=event.currentTarget,status=dialog.querySelector('[role=status]');
+      if ($('#gate') && !$('#gate').classList.contains('hidden') || state?.plannerExample || !state?.contracts?.length) {status.textContent='Apri il tuo archivio reale prima di collegarlo.';return;}
+      button.disabled=true;
+      try {
+        const key=contoLinkStorage(), reply=await contoApi({op:'pair',code});
+        if (!contoDeviceFormat.test(reply.token) || key!==contoLinkStorage()) throw Error('Il collegamento è cambiato. Riprova da Materiali.');
+        saveContoLink({token:reply.token,matches:{}},key);dialog.close();openContoLink();
+      } catch(error) { status.textContent=error.message||'Collegamento non disponibile.';button.disabled=false; }
+    };
+    document.body.append(dialog);dialog.showModal();
+  }
+  void refreshContoLink(false);
+  window.addEventListener('focus',queueContoLink);
+  window.addEventListener('online',queueContoLink);
+  setInterval(queueContoLink,30000);
+}
+
 /* ===== boot ===== */
 const plannerPeer = bridgePeer();
 if(linkParams.get('planner')==='totali'){void showPlannerOverview(plannerPeer);return}
@@ -1633,6 +1782,7 @@ let displayedDate = todayISO();
 document.addEventListener('visibilitychange', () => { if (document.visibilityState !== 'visible') return; displayedDate = todayISO(); refreshToday(); checkUpdate(); if (gh && !pendingSave) pullCloud(false); });
 setInterval(() => { const date = todayISO(); if (date !== displayedDate) { displayedDate = date; refreshToday(); } }, 60000);
 if (local) notifyIncomeMigration();
+startContoLink();
 if(plannerPeer?.mode==='materiali')incomingPlannerMaterials(plannerPeer);
 window.addEventListener('online', () => { if (gh && pendingSave) pushCloud(); });
 })();
